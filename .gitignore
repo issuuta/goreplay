@@ -1,0 +1,5 @@
+# 빌드 결과물과 받아 쓰는 라이브러리
+node_modules/
+out/
+*.exe
+*.zip

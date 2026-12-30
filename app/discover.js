@@ -1,0 +1,8 @@
+// 같은 네트워크에서 발표 PC 찾기(UDP). 보는 쪽이 묻고 발표 쪽이 대답한다.
+const dgram = require('dgram'), os = require('os'), PORT = +process.env.GBP_FIND || 8687, ASK = 'GOREPLAY?1';
+exports.answer = info => { const s = dgram.createSocket({ type: 'udp4', reuseAddr: true }); s.on('error', () => { try { s.close(); } catch { } }); s.on('message', (m, r) => { if (m.toString() === ASK) s.send('GOREPLAY!' + JSON.stringify(info()), r.port, r.address, () => { }); }); s.bind(PORT); return { close() { try { s.close(); } catch { } } }; };
+exports.find = () => new Promise(done => {
+  const s = dgram.createSocket('udp4'), got = new Map(); s.on('error', () => { }); s.on('message', (m, r) => { const t = m.toString(); if (!t.startsWith('GOREPLAY!')) return; try { const j = JSON.parse(t.slice(9)); const p = +j.p; if (p > 0 && p < 65536) got.set(r.address + p, { name: String(j.n).slice(0, 60), hid: /^[a-f0-9]{16}$/.test(j.i) ? j.i : '', addr: r.address + ':' + p }); } catch { } });
+  s.bind(0, () => { try { s.setBroadcast(true); } catch { } const to = new Set(['255.255.255.255', '127.0.0.1']); for (const v of Object.values(os.networkInterfaces())) for (const a of v) if (a.family === 'IPv4' && !a.internal) { const i = a.address.split('.').map(Number), k = a.netmask.split('.').map(Number); to.add(i.map((x, n) => (x & k[n]) | (~k[n] & 255)).join('.')); } const ask = () => { for (const a of to) s.send(ASK, PORT, a, () => { }); }; ask(); setTimeout(ask, 350); });
+  setTimeout(() => { try { s.close(); } catch { } const l = [...got.values()], real = l.filter(x => !x.addr.startsWith('127.')); done(real.length ? real : l); }, 1100);
+});
