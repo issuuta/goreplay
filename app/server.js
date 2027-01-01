@@ -12,14 +12,14 @@ const sha = s => crypto.createHash('sha256').update(s).digest('hex'), clean = s 
 const agent = q => { const u = q.headers['user-agent'] || ''; return (/iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : 'PC') + ' ' + (/Edg\//.test(u) ? 'Edge' : /Whale\//.test(u) ? 'Whale' : /Firefox\//.test(u) ? 'Firefox' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : ''); };
 class Hub {
   constructor(o) { Object.assign(this, o); this.cl = new Set(); this.bad = new Map(); this.badAll = 0; this.off = 0; this.hid ||= crypto.randomBytes(8).toString('hex'); this.devs ||= []; this.auto ??= true; this.save ||= () => { }; this.onJoin ||= () => { }; this.hold = new Set(); this.gone = new Map(); this.newCode(); this.wsid = 0; }
-  newCode() { this.code = String(crypto.randomInt(0, 1e6)).padStart(6, '0'); this.toks = new Map(); this.badAll = 0; for (const c of this.cl) { if (c.did) this.hold.add(c.did); c.ws.close(4001, 'code'); } }
-  info() { return { code: this.code, port: this.port, ips: addrs() }; }
+  newCode() { this.code = String(crypto.randomInt(0, 1e6)).padStart(6, '0'); this.toks = new Map([...(this.toks || [])].filter(([, t]) => t.own)); this.badAll = 0; for (const c of this.cl) { if (c.own) continue; if (c.did) this.hold.add(c.did); c.ws.close(4001, 'code'); } }
+  info() { return { code: this.code, port: this.port, ips: this.solo ? [] : addrs() }; } // solo: 한 대로 쓸 때. 이 PC 안에서만 열려 다른 PC와 방화벽을 거치지 않는다
   async listen(port) {
     const { Session } = await import('./core/session.js'); this.ses = new Session();
     this.srv = http.createServer((q, r) => this.req(q, r).catch(() => { try { r.writeHead(500).end(); } catch { } })); this.srv.on('clientError', (e, s) => s.destroy());
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
     this.srv.on('upgrade', (q, s, h) => { s.setNoDelay(true); const o = q.headers.origin; if (q.url !== '/live' || !this.ok(q) || !o || o !== 'http://' + q.headers.host) return s.destroy(); this.wss.handleUpgrade(q, s, h, ws => this.join(ws, q)); });
-    for (let i = 0; i < 12; i++) if (await new Promise(r => { const no = () => r(false); this.srv.once('error', no); this.srv.listen(port + i, '0.0.0.0', () => { this.srv.off('error', no); r(true); }); })) { this.port = port + i; return; } throw new Error('port');
+    for (let i = 0; i < 12; i++) if (await new Promise(r => { const no = () => r(false); this.srv.once('error', no); this.srv.listen(port + i, this.solo ? '127.0.0.1' : '0.0.0.0', () => { this.srv.off('error', no); r(true); }); })) { this.port = port + i; return; } throw new Error('port');
   }
   tok(q) { return /(?:^|;\s*)gbp=([a-f0-9]{48})/.exec(q.headers.cookie || '')?.[1]; } ok(q) { return this.toks.has(this.tok(q)); }
   // 기억한 장비
@@ -27,7 +27,7 @@ class Hub {
   grant(o) { const k = crypto.randomBytes(24).toString('hex'); this.toks.set(k, o); return `gbp=${k}; HttpOnly; SameSite=Strict; Path=/`; }
   remember(q, name) { let d = this.dev(q); if (d) { d.name = name; this.save(); return { d }; } const key = crypto.randomBytes(24).toString('hex'); d = { id: crypto.randomBytes(8).toString('hex'), h: sha(key), name, at: Date.now() }; this.devs.push(d); while (this.devs.length > 40) this.devs.splice(this.devs.reduce((a, x, i, l) => x.at < l[a].at ? i : a, 0), 1); this.save(); return { d, c: `gbpd=${d.id}.${key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` }; }
   forget(id) { this.devs = id ? this.devs.filter(d => d.id !== id) : []; for (const t of this.toks.values()) if (!id || t.did === id) t.did = ''; for (const c of this.cl) if (!id || c.did === id) c.did = ''; this.save(); this.onViewers(this.list()); }
-  kick(id) { for (const c of [...this.cl]) if (id == null || c.id === id) { if (c.did) this.hold.add(c.did); this.toks.delete(c.tok); c.ws.close(4002, 'kick'); } }
+  kick(id) { for (const c of [...this.cl]) if (!c.own && (id == null || c.id === id)) { if (c.did) this.hold.add(c.did); this.toks.delete(c.tok); c.ws.close(4002, 'kick'); } }
   async req(q, r) {
     const ip = q.socket.remoteAddress || '', send = (c, b, t, h) => r.writeHead(c, { 'Content-Type': t || 'application/json', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', ...h }).end(b); if (!priv(ip) && !near(ip)) return send(403, '{}');
     const u = new URL(q.url, 'http://x'), p = u.pathname;
@@ -55,12 +55,12 @@ class Hub {
     fs.readFile(f, (e, b) => e ? send(404, '') : send(200, b, MIME[path.extname(f)], { 'Cache-Control': /woff2|webp/.test(f) ? 'max-age=3600' : 'no-cache', 'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:; frame-ancestors 'none'" }));
   }
   join(ws, q) {
-    const tok = this.tok(q), t = this.toks.get(tok), c = { ws, tok, did: t.did, name: t.name, how: t.how, id: ++this.wsid, ip: (q.socket.remoteAddress || '').replace('::ffff:', ''), out: 0, next: null, mode: 'live' }; this.cl.add(c);
+    const tok = this.tok(q), t = this.toks.get(tok), c = { ws, tok, own: !!t.own, did: t.did, name: t.name, how: t.how, id: ++this.wsid, ip: (q.socket.remoteAddress || '').replace('::ffff:', ''), out: 0, next: null, mode: 'live' }; this.cl.add(c);
     ws.on('message', (d, bin) => { if (bin) return; let m; try { m = JSON.parse(d); } catch { return; } if (m.t === 'ack') { c.out = Math.max(0, c.out - 1); this.pump(c); } else if (m.t === 'ping') ws.send(JSON.stringify({ t: 'pong', c: m.c, s: this.now() })); else if (m.t === 'see') { c.mode = ['live', 'pause', 'play'].includes(m.mode) ? m.mode : 'live'; this.onViewers(this.list()); } });
     const who = c.did || c.ip + c.name, quiet = Date.now() - (this.gone.get(who) || 0) < 15000, d = this.devs.find(d => d.id === c.did); if (d) { d.at = Date.now(); d.ip = c.ip; this.save(); }
-    ws.on('close', () => { this.gone.set(who, Date.now()); this.cl.delete(c); this.onViewers(this.list()); }); ws.on('error', () => { }); ws.send(JSON.stringify({ t: 'dump', d: this.ses.dump(), now: this.now(), ver: this.ver })); if (this.last) { c.next = Buffer.from(this.last); c.next[0] |= 16; this.pump(c); } this.onViewers(this.list()); if (!quiet) this.onJoin({ name: c.name, ip: c.ip, how: c.how }); // 잠깐 끊겼다 붙은 것은 알리지 않는다
+    ws.on('close', () => { this.gone.set(who, Date.now()); this.cl.delete(c); this.onViewers(this.list()); }); ws.on('error', () => { }); ws.send(JSON.stringify({ t: 'dump', d: this.ses.dump(), now: this.now(), ver: this.ver })); if (this.last) { c.next = Buffer.from(this.last); c.next[0] |= 16; this.pump(c); } this.onViewers(this.list()); if (!quiet && !c.own) this.onJoin({ name: c.name, ip: c.ip, how: c.how }); // 잠깐 끊겼다 붙은 것은 알리지 않는다
   }
-  list() { return [...this.cl].map(c => ({ id: c.id, ip: c.ip, name: c.name, how: c.how, did: c.did, mode: c.mode })); }
+  list() { return [...this.cl].filter(c => !c.own).map(c => ({ id: c.id, ip: c.ip, name: c.name, how: c.how, did: c.did, mode: c.mode })); }
   clock(n) { (this.offs ||= []).push(n - performance.now()); if (this.offs.length > 8) this.offs.shift(); this.off = Math.max(...this.offs); /* 늦게 온 값은 버린다 */ this.all({ t: 'clock', now: n }); } now() { return performance.now() + this.off; }
   all(o) { const s = JSON.stringify(o); for (const c of this.cl) if (c.ws.readyState === 1) c.ws.send(s); }
   event(e) { if (e.k === 'reset') { this.last = null; this.offs = []; } this.ses.apply(e); if (e.k === 'shot') e = { ...e, no: this.ses.pages.get(e.page)?.no }; this.all({ t: 'ev', e }); }

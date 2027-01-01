@@ -4,7 +4,7 @@ let cur = null; export const sheetOpen = () => !!cur?.box.isConnected;
 export function sheet(root, title, draw) {
   cur?.close(); const box = el('div.dlg', { onclick: e => e.target === box && s.close() }), body = el('div.sbody', {}); const x = el('button.btn', { type: 'button', onclick: () => s.close() }, t('close'), tip('Esc'));
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); s.close(); } }, s = { box, paint() { const f = document.activeElement?.dataset?.k; body.replaceChildren(...draw(s).filter(Boolean)); if (f) body.querySelector(`[data-k="${f}"]`)?.focus(); }, close() { window.removeEventListener('keydown', key, true); box.remove(); if (cur === s) cur = null; s.onclose?.(); } };
-  window.addEventListener('keydown', key, true); box.append(el('div.sets', { role: 'dialog' }, el('div.shead', {}, el('h2', {}, title), x), body)); root.append(box); cur = s; s.paint(); x.focus({ focusVisible: false }); return s;
+  window.addEventListener('keydown', key, true); box.append(el('div.sets', { role: 'dialog' }, el('div.shead', {}, el('h2', {}, title), x), body, el('p.maker', {}, t('maker')))); root.append(box); cur = s; s.paint(); x.focus({ focusVisible: false }); return s;
 }
 const mk = (n, k) => { n.dataset.k = k; return n; };
 export const toggle = (k, name, sub, on, f) => { const b = mk(el('button.trow', { type: 'button', role: 'switch', onclick: () => f(!on) }, el('span', {}, el('b', {}, name), sub ? el('small', {}, sub) : ''), el('i', {})), k); b.setAttribute('aria-checked', on); return b; };

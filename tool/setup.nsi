@@ -58,11 +58,6 @@ Section
   RMDir /r "$INSTDIR\resources"
   File /r "${SRC}/*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  ; 옛 이름(GoBackPause 1.0.0, GoVAR 1.1.0)이 있으면 먼저 지운다
-  IfFileExists "$LOCALAPPDATA\Programs\GoBackPause\uninstall.exe" 0 +2
-  ExecWait '"$LOCALAPPDATA\Programs\GoBackPause\uninstall.exe" /S'
-  IfFileExists "$LOCALAPPDATA\Programs\GoVAR\uninstall.exe" 0 +2
-  ExecWait '"$LOCALAPPDATA\Programs\GoVAR\uninstall.exe" /S'
   CreateShortCut "$SMPROGRAMS\$(APP).lnk" "$INSTDIR\GoReplay.exe"
   CreateShortCut "$DESKTOP\$(APP).lnk" "$INSTDIR\GoReplay.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "$(APP)"

@@ -39,9 +39,9 @@ function keep(id) {
 }
 
 // ── 실시간 그림: 넘어간 순간은 바로, 움직이는 동안은 가볍게, 멈추면 또렷하게 ──
-let busy = false, want = null; const rank = { move: 0, first: 1, still: 2 };
+let busy = false, want = null, quiet = false; const rank = { move: 0, first: 1, still: 2 };
 async function push(kind) {
-  if (covered) return;
+  if (covered || (quiet && kind === 'move' && performance.now() - lastSend < 110)) return; // quiet: 한 대로 쓰며 조작 창이 발표 뒤에 있어 아무도 라이브를 안 보는 동안
   if (busy) { if (!want || rank[kind] >= rank[want]) want = kind; return; }
   busy = true; const n = ++seq, when = at, r = run; let b;
   try {
@@ -93,9 +93,9 @@ const rec = {
   close() { if (this.held && this.enc) { this.held.dur = Math.max(1, now() - this.held.t); if (!this.samples.length) this.t0 = this.held.t; this.samples.push(this.held); this.flush(this.held.t + this.held.dur); } this.held = null; this.samples = []; this.conf = null; try { this.enc?.close(); } catch { } this.enc = null; this.w = 0; },
 };
 
-const veil = new OffscreenCanvas(16, 10), vc = veil.getContext('2d', { alpha: false }); let veiled = false; // 가리는 동안의 화면은 여기까지만 온다
+const veil = new OffscreenCanvas(16, 10), vc = veil.getContext('2d', { alpha: false }); let veiled = false, held = ''; // 가리는 동안의 화면은 여기까지만 온다. held: 되감은 화면이 덮고 있음(drop), 막 걷힘(ease)
 function take(img, w, h) { // img: VideoFrame 또는 그림
-  if (covered) { if (veil.width !== w || veil.height !== h) { veil.width = w; veil.height = h; } vc.drawImage(img, 0, 0, w, h); veiled = true; return; }
+  if (held === 'drop') return; if (covered || held) { if (veil.width !== w || veil.height !== h) { veil.width = w; veil.height = h; } vc.drawImage(img, 0, 0, w, h); veiled = true; return; }
   sc.imageSmoothingQuality = 'medium'; sc.drawImage(img, 0, 0, W, H);
   const s = rgbaToSig(sc.getImageData(0, 0, W, H).data); let moved = !prevSig, area = 0;
   if (!moved) for (let i = 0; i < s.length; i++) if (Math.abs(s[i] - prevSig[i]) > 4) area++; if (area) moved = true;
@@ -106,24 +106,33 @@ function take(img, w, h) { // img: VideoFrame 또는 그림
   if (moved) { push(performance.now() - lastSend > 180 && !busy ? 'first' : 'move'); rec.add(t, true); beat = t; }
 }
 let beat = 0;
+// 색: 크로미엄은 화면을 BT.601로 바꿔 놓고 BT.709라고 적어 보낼 때가 있어, 주황이 밝게 뜬다. 화면을 따로 찍은 작은 그림(thumb)과 견주어 맞는 쪽으로 읽는다
+let as601 = null, raw = null, judging = false; const mini = [0, 1].map(() => new OffscreenCanvas(64, 40).getContext('2d', { willReadFrequently: true })), mean = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (i % 4 < 3) n += Math.abs(a[i] - b[i]); return n / a.length * 4 / 3; };
+async function relabel(f) { const v = f.visibleRect, o = { rect: v }, b = new ArrayBuffer(f.allocationSize(o)), layout = await f.copyTo(b, o); return new VideoFrame(b, { format: f.format, codedWidth: v.width, codedHeight: v.height, layout, timestamp: f.timestamp, colorSpace: { matrix: 'smpte170m', primaries: 'bt709', transfer: 'bt709', fullRange: false }, transfer: [b] }); }
+const yuv = f => f.format === 'I420' || f.format === 'NV12';
+const judged = () => { judging = false; raw?.close(); raw = null; };
+async function judge(bmp) { const f = raw?.clone(); if (!f) return bmp.close(); try { const g = await relabel(f), px = i => { mini[i].drawImage(i ? g : f, 0, 0, 64, 40); return mini[i].getImageData(0, 0, 64, 40).data; }, a = px(0), b = px(1); g.close(); mini[0].drawImage(bmp, 0, 0, 64, 40); const c = mini[0].getImageData(0, 0, 64, 40).data, d7 = mean(a, c), d6 = mean(b, c); if (Math.min(d7, d6) < 5 && Math.abs(d7 - d6) > 1) { as601 = d6 < d7; judged(); post({ t: 'judged', as601, d6, d7 }); } } catch (e) { post({ t: "err", m: "tint " + e }); } f.close(); bmp.close(); }
 setInterval(() => { if (!prevSig) return; const t = now(); if (!covered) det.tick(t); minute(t); if (t - beat > 480) { beat = t; rec.add(t, false); } }, 50);
 
 async function stop() { run++; if (prevSig) { const t = now(); rec.close(); ev({ k: 'end', t }); } prevSig = null; det.prev = null; det.dirty = false; curPage = 0; acts.clear(); veiled = false; still = false; want = null; }
 onmessage = async ({ data: m }) => {
   if (m.t === 'track') {
-    await stop(); const r = run, rd = m.readable.getReader(); let gap = 0;
+    await stop(); const r = run, rd = m.readable.getReader(); let gap = 0; as601 = null; judged(); judging = true;
     try {
       for (;;) {
         const { value: f, done } = await rd.read(); if (done || r !== run) { f?.close(); break; }
         const n = performance.now(); if (n - gap < 27) { f.close(); continue; }
-        gap = n; const v = f.visibleRect; take(f, v?.width || f.codedWidth, v?.height || f.codedHeight); f.close();
+        gap = n; const v = f.visibleRect, w = v?.width || f.codedWidth, h = v?.height || f.codedHeight; let g = null; if (yuv(f)) { if (as601 ?? f.format === 'I420') g = await relabel(f).catch(() => null); if (judging && !held) { raw?.close(); raw = f.clone(); } } if (r !== run) { g?.close(); f.close(); break; } take(g || f, w, h); g?.close(); f.close();
       }
     } catch { }
     rd.cancel().catch(() => { });
   } else if (m.t === 'picture') { take(m.bmp, m.bmp.width, m.bmp.height); m.bmp.close(); }
   else if (m.t === 'stop') stop(); else if (m.t === 'unit') unit = m.ms;
+  else if (m.t === 'quiet') quiet = m.on;
+  else if (m.t === 'thumb') m.bmp ? judge(m.bmp) : judged();
   else if (m.t === 'key') det.setKey(now(), m.key);
-  else if (m.t === 'cover') { covered = m.on; if (!covered && veiled) { veiled = false; if (prevSig) take(veil, veil.width, veil.height); } }
+  else if (m.t === 'cover') { covered = m.on; if (!covered && !held && veiled) { veiled = false; if (prevSig) take(veil, veil.width, veil.height); } }
+  else if (m.t === 'hold') { const was = held; held = m.on; if (held) { if (held !== was && !covered) veiled = false; } else if (was && !covered && veiled) { veiled = false; if (prevSig) take(veil, veil.width, veil.height); } }
   else if (m.t === 'reset') { await stop(); det.reset(); shotsOf.clear(); T0 = performance.now(); beat = 0; rec.lastEnc = -1; ev({ k: 'reset' }); }
   else if (m.t === 'clock') post({ t: 'clock', now: now() });
 };

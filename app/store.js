@@ -2,7 +2,7 @@
 const fs = require('fs'), path = require('path'); const CHUNK = 32 * 1024 * 1024;
 class Store {
   constructor(dir) { this.dir = dir; this.keep = 0; this.clear(); }
-  static sweep(tmp) { for (const n of fs.readdirSync(tmp)) { const m = /^(?:goreplay|govar)-(\d+)$/.exec(n); if (!m || +m[1] === process.pid) continue; try { process.kill(+m[1], 0); } catch (e) { if (e.code === 'ESRCH') fs.rmSync(path.join(tmp, n), { recursive: true, force: true }); } } } // 갑자기 꺼졌을 때 남은 것
+  static sweep(tmp) { for (const n of fs.readdirSync(tmp)) { const m = /^goreplay-(\d+)$/.exec(n); if (!m || +m[1] === process.pid) continue; try { process.kill(+m[1], 0); } catch (e) { if (e.code === 'ESRCH') fs.rmSync(path.join(tmp, n), { recursive: true, force: true }); } } } // 갑자기 꺼졌을 때 남은 것
   clear() { this.remove(); fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 }); this.pics = new Map(); this.inits = new Map(); this.idx = []; this.bytes = 0; this.files = []; this.fd = null; this.next = 0; }
   remove() { if (this.fd != null) try { fs.closeSync(this.fd); } catch { } this.fd = null; fs.rmSync(this.dir, { recursive: true, force: true }); }
   pic(id, type, full, thumb) { this.pics.set(id, { type, full, thumb }); this.bytes += full.length + thumb.length; const w = this.wait?.get(id); if (w) { this.wait.delete(id); w.forEach(f => f()); } }
